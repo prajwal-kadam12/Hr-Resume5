@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>PDF Viewer</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+            background: #404040;
+        }
+        
+        #toolbar {
+            background: #333;
+            color: white;
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            height: 40px;
+            box-sizing: border-box;
+        }
+        
+        #pdfContainer {
+            margin-top: 60px;
+            text-align: center;
+            padding: 20px;
+            min-height: calc(100vh - 60px);
+            overflow: auto;
+        }
+        
+        #pdfCanvas {
+            border: 1px solid #ccc;
+            background: white;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+            margin-bottom: 20px;
+        }
+        
+        button {
+            background: #555;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            cursor: pointer;
+            border-radius: 3px;
+        }
+        
+        button:hover {
+            background: #666;
+        }
+        
+        button:disabled {
+            background: #222;
+            cursor: not-allowed;
+        }
+        
+        input {
+            padding: 5px;
+            border: 1px solid #666;
+            background: #555;
+            color: white;
+            text-align: center;
+            width: 50px;
+        }
+        
+        .loading {
+            color: white;
+            text-align: center;
+            margin-top: 100px;
+            font-size: 18px;
+        }
+        
+        .error {
+            color: #ff6b6b;
+            text-align: center;
+            margin-top: 100px;
+            font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+    <div id="toolbar">
+        <button id="prevPage">Previous</button>
+        <span>Page: </span>
+        <input id="pageNum" type="number" value="1" min="1">
+        <span> of </span>
+        <span id="pageCount">--</span>
+        <button id="nextPage">Next</button>
+        <button id="zoomOut">Zoom Out</button>
+        <span id="zoomLevel">100%</span>
+        <button id="zoomIn">Zoom In</button>
+        <button id="fitWidth">Fit Width</button>
+        <button id="actualSize">Actual Size</button>
+    </div>
+    
+    <div id="pdfContainer">
+        <div class="loading">Loading PDF...</div>
+    </div>
+
+    <script type="module">
+        import * as pdfjsLib from './build/pdf.min.mjs';
+        
+        // Set worker path
+        pdfjsLib.GlobalWorkerOptions.workerSrc = './build/pdf.worker.min.mjs';
+        
+        class PDFViewer {
+            constructor() {
+                this.pdfDoc = null;
+                this.pageNum = 1;
+                this.pageRendering = false;
+                this.pageNumPending = null;
+                this.scale = 1.0;
+                this.canvas = null;
+                this.ctx = null;
+                
+                this.init();
+            }
+            
+            init() {
+                // Get PDF URL from query parameter
+                const urlParams = new URLSearchParams(window.location.search);
+                const pdfUrl = urlParams.get('file');
+                
+                if (!pdfUrl) {
+                    this.showError('No PDF file specified');
+                    return;
+                }
+                
+                this.loadPDF(pdfUrl);
+                this.setupEventListeners();
+            }
+            
+            async loadPDF(url) {
+                try {
+                    const loadingTask = pdfjsLib.getDocument(url);
+                    this.pdfDoc = await loadingTask.promise;
+                    
+                    document.getElementById('pageCount').textContent = this.pdfDoc.numPages;
+                    
+                    // Create canvas
+                    this.canvas = document.createElement('canvas');
+                    this.canvas.id = 'pdfCanvas';
+                    this.ctx = this.canvas.getContext('2d');
+                    
+                    const container = document.getElementById('pdfContainer');
+                    container.innerHTML = '';
+                    container.appendChild(this.canvas);
+                    
+                    this.renderPage(this.pageNum);
+                } catch (error) {
+                    console.error('Error loading PDF:', error);
+                    this.showError('Error loading PDF: ' + error.message);
+                }
+            }
+            
+            async renderPage(num) {
+                this.pageRendering = true;
+                
+                try {
+                    const page = await this.pdfDoc.getPage(num);
+                    const viewport = page.getViewport({ scale: this.scale });
+                    
+                    this.canvas.height = viewport.height;
+                    this.canvas.width = viewport.width;
+                    
+                    const renderContext = {
+                        canvasContext: this.ctx,
+                        viewport: viewport
+                    };
+                    
+                    await page.render(renderContext).promise;
+                    
+                    this.pageRendering = false;
+                    
+                    if (this.pageNumPending !== null) {
+                        this.renderPage(this.pageNumPending);
+                        this.pageNumPending = null;
+                    }
+                    
+                    // Update page number input
+                    document.getElementById('pageNum').value = num;
+                    this.updateZoomLevel();
+                } catch (error) {
+                    console.error('Error rendering page:', error);
+                    this.showError('Error rendering page: ' + error.message);
+                }
+            }
+            
+            queueRenderPage(num) {
+                if (this.pageRendering) {
+                    this.pageNumPending = num;
+                } else {
+                    this.renderPage(num);
+                }
+            }
+            
+            showError(message) {
+                const container = document.getElementById('pdfContainer');
+                container.innerHTML = `<div class="error">${message}</div>`;
+            }
+            
+            updateZoomLevel() {
+                const zoomPercent = Math.round(this.scale * 100);
+                document.getElementById('zoomLevel').textContent = zoomPercent + '%';
+            }
+            
+            setupEventListeners() {
+                document.getElementById('prevPage').addEventListener('click', () => {
+                    if (this.pageNum <= 1) return;
+                    this.pageNum--;
+                    this.queueRenderPage(this.pageNum);
+                });
+                
+                document.getElementById('nextPage').addEventListener('click', () => {
+                    if (this.pageNum >= this.pdfDoc.numPages) return;
+                    this.pageNum++;
+                    this.queueRenderPage(this.pageNum);
+                });
+                
+                document.getElementById('pageNum').addEventListener('change', (e) => {
+                    const num = parseInt(e.target.value);
+                    if (num >= 1 && num <= this.pdfDoc.numPages) {
+                        this.pageNum = num;
+                        this.queueRenderPage(this.pageNum);
+                    }
+                });
+                
+                document.getElementById('zoomIn').addEventListener('click', () => {
+                    this.scale *= 1.25;
+                    this.queueRenderPage(this.pageNum);
+                });
+                
+                document.getElementById('zoomOut').addEventListener('click', () => {
+                    this.scale *= 0.8;
+                    this.queueRenderPage(this.pageNum);
+                });
+                
+                document.getElementById('fitWidth').addEventListener('click', () => {
+                    const container = document.getElementById('pdfContainer');
+                    const containerWidth = container.clientWidth - 40; // account for padding
+                    if (this.canvas) {
+                        const currentWidth = this.canvas.width / this.scale;
+                        this.scale = containerWidth / currentWidth;
+                        this.queueRenderPage(this.pageNum);
+                    }
+                });
+                
+                document.getElementById('actualSize').addEventListener('click', () => {
+                    this.scale = 1.0;
+                    this.queueRenderPage(this.pageNum);
+                });
+            }
+        }
+        
+        // Initialize viewer when page loads
+        window.addEventListener('DOMContentLoaded', () => {
+            new PDFViewer();
+        });
+    </script>
+</body>
+</html>

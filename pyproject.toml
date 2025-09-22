@@ -1,0 +1,13 @@
+[project]
+name = "repl-nix-workspace"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.11"
+dependencies = [
+    "docx2txt>=0.9",
+    "flask>=3.1.2",
+    "joblib>=1.5.2",
+    "pymupdf>=1.26.4",
+    "spacy>=3.8.7",
+    "werkzeug>=3.1.3",
+]
